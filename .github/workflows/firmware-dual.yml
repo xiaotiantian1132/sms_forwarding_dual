@@ -1,0 +1,64 @@
+name: Build IDF Dual-SIM Firmware
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [master]
+    paths:
+      - 'idf/**'
+      - '.github/workflows/firmware-dual.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  build-dual:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Pull ESP-IDF image
+        id: idf
+        run: |
+          for tag in v6.1.1 release-v6.1 latest; do
+            if docker pull -q "espressif/idf:${tag}" >/dev/null 2>&1; then
+              echo "image=espressif/idf:${tag}" >> "$GITHUB_OUTPUT"
+              echo "Using espressif/idf:${tag}"
+              exit 0
+            fi
+          done
+          echo "No ESP-IDF image available" >&2
+          exit 1
+
+      - name: Build dual-SIM firmware
+        run: |
+          VER=$(date -u +%Y%m%d.%H%M)
+          docker run --rm \
+            -v "$PWD:/project" \
+            -w /project/idf \
+            -e IDF_TARGET=esp32c3 \
+            -e PROJECT_VER="$VER" \
+            "${{ steps.idf.outputs.image }}" \
+            /bin/bash -lc 'idf.py -B build-dual \
+              -DSDKCONFIG=sdkconfig.dual \
+              -DSDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.defaults.dual" build && \
+              cp build-dual/sms_forwarder.bin build-dual/sms_forwarder-dual-ota.bin && \
+              python -m esptool --chip esp32c3 merge_bin \
+                -o build-dual/sms_forwarder-dual-merged.bin \
+                --flash_mode dio --flash_freq 80m --flash_size 4MB \
+                0x0 build-dual/bootloader/bootloader.bin \
+                0x8000 build-dual/partition_table/partition-table.bin \
+                0x10000 build-dual/ota_data_initial.bin \
+                0x20000 build-dual/sms_forwarder.bin'
+          mkdir -p dist
+          cp idf/build-dual/sms_forwarder-dual-merged.bin dist/
+          cp idf/build-dual/sms_forwarder-dual-ota.bin dist/
+          ls -lh dist/
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: sms-forwarder-dual
+          path: dist/
+          retention-days: 30
