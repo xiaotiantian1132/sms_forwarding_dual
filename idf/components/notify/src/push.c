@@ -220,9 +220,10 @@ static void build_request(const push_channel_t *ch, int slot, const char *title,
 {
     request_init(req);
 
-    sbuf_t s_title, s_msg, s_time, s_phone, s_sim_label, content, plain;
+    sbuf_t s_title, s_msg, s_msg_clean, s_time, s_phone, s_sim_label, content, plain;
     sbuf_init(&s_title);
     sbuf_init(&s_msg);
+    sbuf_init(&s_msg_clean);
     sbuf_init(&s_time);
     sbuf_init(&s_phone);
     sbuf_init(&s_sim_label);
@@ -230,6 +231,18 @@ static void build_request(const push_channel_t *ch, int slot, const char *title,
     sbuf_init(&plain);
     util_json_escape(&s_title, title ? title : "");
     util_json_escape(&s_msg, message ? message : "");
+    /* {message_clean}: 去掉正文开头的 [xxx] 标签（如 [电信] / [移动]）及后面空白 */
+    const char *clean_src = message ? message : "";
+    if (clean_src[0] == '[') {
+        const char *close = strchr(clean_src, ']');
+        if (close) {
+            clean_src = close + 1;
+            while (*clean_src == ' ' || *clean_src == '\t') {
+                clean_src++;
+            }
+        }
+    }
+    util_json_escape(&s_msg_clean, clean_src);
     util_json_escape(&s_time, timestamp ? timestamp : "");
 
     /* 本机号码/来源卡：按 slot 取每卡配置（用户手填或启动时自动获取）；
@@ -341,6 +354,9 @@ static void build_request(const push_channel_t *ch, int slot, const char *title,
             if (strncmp(p, "{sender}", 8) == 0) {
                 sbuf_append(&req->body, sbuf_cstr(&s_title));
                 p += 8;
+            } else if (strncmp(p, "{message_clean}", 15) == 0) {
+                sbuf_append(&req->body, sbuf_cstr(&s_msg_clean));
+                p += 15;
             } else if (strncmp(p, "{message}", 9) == 0) {
                 sbuf_append(&req->body, sbuf_cstr(&s_msg));
                 p += 9;
@@ -412,6 +428,7 @@ static void build_request(const push_channel_t *ch, int slot, const char *title,
 
     sbuf_free(&s_title);
     sbuf_free(&s_msg);
+    sbuf_free(&s_msg_clean);
     sbuf_free(&s_time);
     sbuf_free(&s_phone);
     sbuf_free(&s_sim_label);
