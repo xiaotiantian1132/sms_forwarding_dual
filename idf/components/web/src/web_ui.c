@@ -2,14 +2,15 @@
 
 #include <stddef.h>
 
-#include "core/sbuf.h"
-
 /* 由 EMBED_TXTFILES 生成 */
 extern const char _binary_index_html_start[];
 extern const char _binary_index_html_end[];
 
-#define UI_FLUSH_THRESHOLD 2048
-
+/* 直接把嵌入式页面整块交给 httpd 分块发送：
+ * 原实现逐字节 sbuf_append_char + 每 2KB 一次 httpd_resp_send_chunk，
+ * 306KB 页面要做 306K 次追加和 ~150 次堆块分配/释放，在 C3 仅 ~40KB 空闲堆时
+ * 会迅速碎片化并让 Web 首页卡死。httpd_resp_send_chunk 会按 TCP MSS 自行分片，
+ * 传入整块只读指针不会额外拷贝整页。 */
 esp_err_t web_ui_render_to(web_ui_sink_t sink, void *user)
 {
     const char *tmpl = _binary_index_html_start;
@@ -21,22 +22,5 @@ esp_err_t web_ui_render_to(web_ui_sink_t sink, void *user)
         }
         len--;
     }
-
-    sbuf_t out;
-    sbuf_init(&out);
-    esp_err_t err = ESP_OK;
-
-    for (size_t i = 0; i < len && err == ESP_OK; i++) {
-        sbuf_append_char(&out, tmpl[i]);
-        if (out.len >= UI_FLUSH_THRESHOLD) {
-            err = sink(user, sbuf_cstr(&out), out.len);
-            sbuf_reset(&out);
-        }
-    }
-    if (err == ESP_OK && out.len > 0) {
-        err = sink(user, sbuf_cstr(&out), out.len);
-    }
-
-    sbuf_free(&out);
-    return err;
+    return sink(user, tmpl, len);
 }
